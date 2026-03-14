@@ -8,6 +8,7 @@
  * 3. Support both streaming and non-streaming modes
  */
 
+import { buildProxyUrl } from "@/app/v1/_lib/url";
 import type { ProviderType } from "@/types/provider";
 import type { ClaudeTestBody, CodexTestBody, GeminiTestBody, OpenAITestBody } from "../types";
 
@@ -292,20 +293,19 @@ export function getTestUrl(
   model?: string,
   _apiKey?: string // Gemini API key now passed via header, kept for backward compatibility
 ): string {
-  // Remove trailing slash
-  const cleanBaseUrl = baseUrl.replace(/\/$/, "");
   const endpoint = API_ENDPOINTS[providerType];
   const targetModel = model || DEFAULT_MODELS[providerType];
+  const resolvedPath =
+    providerType === "gemini" || providerType === "gemini-cli"
+      ? endpoint.replace("{model}", targetModel)
+      : endpoint;
+  const requestUrl = new URL(`https://dummy.com${resolvedPath}`);
 
-  let url = `${cleanBaseUrl}${endpoint}`;
-
-  // Gemini needs model in URL
   if (providerType === "gemini" || providerType === "gemini-cli") {
-    url = url.replace("{model}", targetModel);
     // Only add alt=sse for streaming, API key is passed via header (x-goog-api-key)
     // Note: Gemini tests now use dedicated testProviderGemini function
-    url += `?alt=sse`;
+    requestUrl.searchParams.set("alt", "sse");
   }
 
-  return url;
+  return buildProxyUrl(baseUrl, requestUrl);
 }

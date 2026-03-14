@@ -12,6 +12,7 @@ import type { Provider } from "@/types/provider";
 import { extractApiKeyFromHeaders } from "../proxy/auth-guard";
 import type { ClientFormat } from "../proxy/format-mapper";
 import { ProxyProviderResolver } from "../proxy/provider-selector";
+import { buildProxyUrl } from "../url";
 
 type ResponseFormat = "openai" | "anthropic" | "gemini" | "codex";
 
@@ -152,10 +153,26 @@ interface UpstreamFetchConfig {
   parseResponse: (body: unknown) => FetchedModel[];
 }
 
+function buildUpstreamUrl(
+  baseUrl: string,
+  path: string,
+  searchParams?: Record<string, string>
+): string {
+  const requestUrl = new URL(`https://dummy.com${path}`);
+
+  if (searchParams) {
+    for (const [key, value] of Object.entries(searchParams)) {
+      requestUrl.searchParams.set(key, value);
+    }
+  }
+
+  return buildProxyUrl(baseUrl, requestUrl);
+}
+
 /** 各 Provider 类型的请求配置 */
 const UPSTREAM_CONFIGS: Record<string, UpstreamFetchConfig> = {
   claude: {
-    buildUrl: (baseUrl) => `${baseUrl}/v1/models`,
+    buildUrl: (baseUrl) => buildUpstreamUrl(baseUrl, "/v1/models"),
     buildHeaders: (p) => ({ "x-api-key": p.key, "anthropic-version": "2023-06-01" }),
     parseResponse: (body) => {
       const data =
@@ -165,7 +182,7 @@ const UPSTREAM_CONFIGS: Record<string, UpstreamFetchConfig> = {
     },
   },
   openai: {
-    buildUrl: (baseUrl) => `${baseUrl}/v1/models`,
+    buildUrl: (baseUrl) => buildUpstreamUrl(baseUrl, "/v1/models"),
     buildHeaders: (p) => ({ Authorization: `Bearer ${p.key}` }),
     parseResponse: (body) => {
       const data = (body as { data?: Array<{ id: string }> }).data || [];
@@ -173,10 +190,7 @@ const UPSTREAM_CONFIGS: Record<string, UpstreamFetchConfig> = {
     },
   },
   gemini: {
-    buildUrl: (baseUrl) => {
-      const prefix = baseUrl.endsWith("/v1beta") ? baseUrl : `${baseUrl}/v1beta`;
-      return `${prefix}/models`;
-    },
+    buildUrl: (baseUrl) => buildUpstreamUrl(baseUrl, "/v1beta/models"),
     buildHeaders: (p) => ({ "x-goog-api-key": p.key }),
     parseResponse: (body) => {
       const models =

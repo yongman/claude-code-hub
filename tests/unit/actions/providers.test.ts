@@ -15,6 +15,10 @@ const saveProviderCircuitConfigMock = vi.fn();
 const deleteProviderCircuitConfigMock = vi.fn();
 const clearConfigCacheMock = vi.fn();
 const clearProviderStateMock = vi.fn();
+const createProxyAgentForProviderMock = vi.fn(() => null);
+const isValidProxyUrlMock = vi.fn(() => true);
+const geminiGetAccessTokenMock = vi.fn(async (apiKey: string) => apiKey);
+const geminiIsJsonMock = vi.fn(() => false);
 
 const revalidatePathMock = vi.fn();
 
@@ -48,6 +52,18 @@ vi.mock("@/lib/circuit-breaker", () => ({
   clearProviderState: clearProviderStateMock,
   getAllHealthStatusAsync: vi.fn(async () => ({})),
   resetCircuit: vi.fn(),
+}));
+
+vi.mock("@/lib/proxy-agent", () => ({
+  createProxyAgentForProvider: createProxyAgentForProviderMock,
+  isValidProxyUrl: isValidProxyUrlMock,
+}));
+
+vi.mock("@/app/v1/_lib/gemini/auth", () => ({
+  GeminiAuth: {
+    getAccessToken: geminiGetAccessTokenMock,
+    isJson: geminiIsJsonMock,
+  },
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -87,6 +103,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 describe("Provider Actions - Async Optimization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal("fetch", vi.fn());
 
     getSessionMock.mockResolvedValue({ user: { id: 1, role: "admin" } });
 
@@ -571,6 +588,103 @@ describe("Provider Actions - Async Optimization", () => {
 
       expect(result.ok).toBe(true);
       expect(revalidatePathMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("fetchUpstreamModels", () => {
+    it("codex versionless base_url should reuse buildProxyUrl semantics for /v1/models", async () => {
+      const fetchMock = vi.mocked(global.fetch);
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [{ id: "gpt-5-codex" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+
+      const { fetchUpstreamModels } = await import("@/actions/providers");
+      const result = await fetchUpstreamModels({
+        providerUrl: "https://upstream.example.com/openai",
+        apiKey: "sk-test",
+        providerType: "codex",
+      });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { models: ["gpt-5-codex"], source: "upstream" },
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://upstream.example.com/openai/models",
+        expect.objectContaining({
+          method: "GET",
+          headers: { Authorization: "Bearer sk-test" },
+        })
+      );
+    });
+
+    it("claude versionless base_url should not inject /v1 when fetching models", async () => {
+      const fetchMock = vi.mocked(global.fetch);
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [{ id: "claude-sonnet-4-5" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      );
+
+      const { fetchUpstreamModels } = await import("@/actions/providers");
+      const result = await fetchUpstreamModels({
+        providerUrl: "https://upstream.example.com/anthropic",
+        apiKey: "sk-test",
+        providerType: "claude",
+      });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { models: ["claude-sonnet-4-5"], source: "upstream" },
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://upstream.example.com/anthropic/models",
+        expect.objectContaining({
+          method: "GET",
+          headers: expect.objectContaining({
+            Authorization: "Bearer sk-test",
+            "x-api-key": "sk-test",
+          }),
+        })
+      );
+    });
+
+    it("gemini versionless base_url should not inject /v1beta when fetching models", async () => {
+      const fetchMock = vi.mocked(global.fetch);
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            models: [{ name: "models/gemini-2.5-flash", supportedGenerationMethods: null }],
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }
+        )
+      );
+
+      const { fetchUpstreamModels } = await import("@/actions/providers");
+      const result = await fetchUpstreamModels({
+        providerUrl: "https://upstream.example.com/gemini",
+        apiKey: "gemini-key",
+        providerType: "gemini",
+      });
+
+      expect(result).toEqual({
+        ok: true,
+        data: { models: ["gemini-2.5-flash"], source: "upstream" },
+      });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://upstream.example.com/gemini/models?pageSize=100",
+        expect.objectContaining({
+          method: "GET",
+          headers: { "x-goog-api-key": "gemini-key" },
+        })
+      );
     });
   });
 });

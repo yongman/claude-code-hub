@@ -19,6 +19,24 @@ describe("buildProxyUrl", () => {
     expect(out).toBe("https://api.example.com/v1/messages?x=1");
   });
 
+  test("带前缀路径但未显式带版本时，不自动补 /v1", () => {
+    const out = buildProxyUrl(
+      "https://example.com/openai",
+      new URL("https://dummy.com/v1/responses?x=1")
+    );
+
+    expect(out).toBe("https://example.com/openai/responses?x=1");
+  });
+
+  test("baseUrl 显式带版本前缀时，保留该版本并仅追加端点尾巴", () => {
+    const out = buildProxyUrl(
+      "https://example.com/openai/v1",
+      new URL("https://dummy.com/v1/responses?x=1")
+    );
+
+    expect(out).toBe("https://example.com/openai/v1/responses?x=1");
+  });
+
   test("避免重复拼接：baseUrl 已包含 /responses 时不追加 /v1/responses", () => {
     const out = buildProxyUrl(
       "https://example.com/openai/responses",
@@ -80,5 +98,14 @@ describe("buildProxyUrl", () => {
     );
 
     expect(out).toBe("https://example.com/api/models/some-model:action");
+  });
+
+  test("Gemini 风格前缀路径未显式带版本时，也不自动补 /v1beta", () => {
+    const out = buildProxyUrl(
+      "https://example.com/gemini",
+      new URL("https://dummy.com/v1beta/models/gemini-2.5-flash:streamGenerateContent")
+    );
+
+    expect(out).toBe("https://example.com/gemini/models/gemini-2.5-flash:streamGenerateContent");
   });
 });

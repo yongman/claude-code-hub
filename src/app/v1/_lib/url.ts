@@ -17,22 +17,24 @@ const endpointRegexes = targetEndpoints.map((endpoint) => ({
 /**
  * 构建代理目标URL（智能检测版本）
  *
- * 核心改进：智能检测 base_url 是否已包含完整路径
+ * 核心改进：标准端点的版本前缀是否存在，交由用户填写的 base_url 决定
  *
  * **问题场景（Issue #139）**：
- * - 用户填写：`https://xxx.com/openai/responses`（已包含完整路径）
+ * - 用户填写：`https://xxx.com/openai`
  * - 请求路径：`/v1/responses`
- * - 旧逻辑结果：`https://xxx.com/openai/responses/v1/responses` ❌
+ * - 旧逻辑结果：`https://xxx.com/openai/v1/responses` ❌
  * - 新逻辑结果：`https://xxx.com/openai/responses` ✅
  *
  * **智能检测规则**：
- * 1. 检查 base_url 末尾是否已包含完整目标路径（如 `/responses`, `/messages`）
- * 2. 如果已包含，直接使用 base_url（不再拼接）
- * 3. 如果未包含，执行标准拼接
+ * 1. 若 base_url 已包含完整端点路径（如 `/responses`, `/messages`），直接复用
+ * 2. 若 base_url 已显式包含版本前缀（如 `/v1`, `/v1beta`），仅追加端点尾巴
+ * 3. 若 base_url 带自定义前缀路径但未显式带版本，不自动注入 `/v1` 或 `/v1beta`
+ * 4. 仅当 base_url 为根路径时，才保留原始请求中的版本前缀
  *
  * @param baseUrl - 基础URL（用户配置的供应商URL）
- *   - 示例 1：`https://api.openai.com` → 需要拼接
- *   - 示例 2：`https://xxx.com/openai/responses` → 已包含，不拼接
+ *   - 示例 1：`https://api.openai.com` → 拼接为 `/v1/responses`
+ *   - 示例 2：`https://xxx.com/openai` → 拼接为 `/responses`
+ *   - 示例 3：`https://xxx.com/openai/v1` → 拼接为 `/v1/responses`
  * @param requestUrl - 原始请求URL对象（包含路径和查询参数）
  * @returns 拼接后的完整URL字符串
  */
@@ -45,14 +47,13 @@ export function buildProxyUrl(baseUrl: string, requestUrl: URL): string {
 
     // Case 1: baseUrl 已是 requestPath 的前缀（例如 base=/v1/messages, req=/v1/messages/count_tokens）
     // 直接使用 requestPath，避免丢失子路径。
-    if (requestPath === basePath || requestPath.startsWith(`${basePath}/`)) {
+    if (basePath && (requestPath === basePath || requestPath.startsWith(`${basePath}/`))) {
       baseUrlObj.pathname = requestPath;
       baseUrlObj.search = requestUrl.search;
       return baseUrlObj.toString();
     }
 
-    // Case 2: baseUrl 已包含“端点根路径”（可能带有额外前缀），仅追加 requestPath 的子路径部分。
-
+    // Case 2: 标准版本化端点。
     for (const { endpoint, regex } of endpointRegexes) {
       const m = requestPath.match(regex);
       if (!m) continue;
@@ -60,6 +61,7 @@ export function buildProxyUrl(baseUrl: string, requestUrl: URL): string {
       const version = m[1];
       const requestRoot = `/${version}${endpoint}`;
       const suffix = m.groups?.suffix ?? "";
+      const endpointTail = `${endpoint}${suffix}`;
 
       if (basePath.endsWith(endpoint) || basePath.endsWith(requestRoot)) {
         baseUrlObj.pathname = basePath + suffix;
@@ -70,6 +72,34 @@ export function buildProxyUrl(baseUrl: string, requestUrl: URL): string {
           requestPath,
           endpoint,
           action: "append_suffix",
+        });
+
+        return baseUrlObj.toString();
+      }
+
+      if (basePath.endsWith(`/${version}`)) {
+        baseUrlObj.pathname = basePath + endpointTail;
+        baseUrlObj.search = requestUrl.search;
+
+        logger.debug("[buildProxyUrl] Detected explicit version in baseUrl", {
+          basePath,
+          requestPath,
+          endpoint,
+          action: "append_endpoint_tail",
+        });
+
+        return baseUrlObj.toString();
+      }
+
+      if (basePath) {
+        baseUrlObj.pathname = basePath + endpointTail;
+        baseUrlObj.search = requestUrl.search;
+
+        logger.debug("[buildProxyUrl] Using versionless prefixed baseUrl", {
+          basePath,
+          requestPath,
+          endpoint,
+          action: "skip_version_injection",
         });
 
         return baseUrlObj.toString();

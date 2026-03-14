@@ -4560,6 +4560,22 @@ function buildSuccessResult(models: string[], logPrefix: string): FetchUpstreamM
   return { ok: true, data: { models, source: "upstream" } };
 }
 
+function buildUpstreamModelsRequestUrl(
+  baseUrl: string,
+  path: string,
+  searchParams?: Record<string, string>
+): string {
+  const requestUrl = new URL(`https://dummy.com${path}`);
+
+  if (searchParams) {
+    for (const [key, value] of Object.entries(searchParams)) {
+      requestUrl.searchParams.set(key, value);
+    }
+  }
+
+  return buildProxyUrl(baseUrl, requestUrl);
+}
+
 /**
  * 从上游服务商获取模型列表
  *
@@ -4621,7 +4637,7 @@ async function fetchOpenAIModels(
   normalizedUrl: string,
   timeoutMs: number
 ): Promise<FetchUpstreamModelsResult> {
-  const url = `${normalizedUrl}/v1/models`;
+  const url = buildUpstreamModelsRequestUrl(normalizedUrl, "/v1/models");
 
   try {
     const response = await executeProxiedFetch(
@@ -4675,7 +4691,9 @@ async function fetchGeminiModels(
     logger.warn("fetchGeminiModels: auth process failed", { error: e });
   }
 
-  const url = `${normalizedUrl}/v1beta/models?pageSize=100`;
+  const url = buildUpstreamModelsRequestUrl(normalizedUrl, "/v1beta/models", {
+    pageSize: "100",
+  });
   const headers: Record<string, string> = isJsonCreds
     ? { Authorization: `Bearer ${processedApiKey}` }
     : { "x-goog-api-key": processedApiKey };
@@ -4686,7 +4704,10 @@ async function fetchGeminiModels(
     // 如果 header 认证失败（401/403），尝试 URL 参数认证（不动此逻辑）
     if (!isJsonCreds && (response.status === 401 || response.status === 403)) {
       logger.debug("fetchGeminiModels: header auth failed, trying URL param auth");
-      const urlWithKey = `${normalizedUrl}/v1beta/models?pageSize=100&key=${encodeURIComponent(processedApiKey)}`;
+      const urlWithKey = buildUpstreamModelsRequestUrl(normalizedUrl, "/v1beta/models", {
+        pageSize: "100",
+        key: processedApiKey,
+      });
       response = await executeProxiedFetch(
         proxyConfig,
         urlWithKey,
@@ -4729,7 +4750,7 @@ async function fetchAnthropicModels(
   normalizedUrl: string,
   timeoutMs: number
 ): Promise<FetchUpstreamModelsResult> {
-  const url = `${normalizedUrl}/v1/models`;
+  const url = buildUpstreamModelsRequestUrl(normalizedUrl, "/v1/models");
 
   // 复用认证逻辑：官方 API 用 x-api-key，代理用 Bearer token
   const authHeaders = resolveAnthropicAuthHeaders(data.apiKey, normalizedUrl);
